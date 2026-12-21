@@ -7,6 +7,7 @@ import io.inji.verify.dto.core.ErrorDto;
 import io.inji.verify.dto.verification.TrustRegistryCheckDto;
 import io.inji.verify.services.TrustRegistryService;
 import io.mosip.vercred.vcverifier.constants.CredentialFormat;
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -100,6 +101,32 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
     public TrustRegistryServiceImpl(boolean enabled, String location, long cacheTtlSeconds, boolean failOpen,
                                     ResourceLoader resourceLoader, ObjectMapper objectMapper) {
         this(enabled, "file", location, cacheTtlSeconds, failOpen, "", 5, "", "", "", resourceLoader, objectMapper);
+    }
+
+    /**
+     * Fails fast on a configuration that would otherwise reject every credential at runtime, and warns about
+     * settings that weaken the check. Runs once at startup.
+     */
+    @PostConstruct
+    void validateConfiguration() {
+        if (!enabled) {
+            log.warn("Trust registry enforcement is OFF: credentials from any issuer will be accepted");
+            return;
+        }
+        if (!"file".equals(mode) && !"api".equals(mode)) {
+            throw new IllegalStateException("inji.verify.trust-registry.mode must be 'file' or 'api', but was '" + mode + "'");
+        }
+        if ("api".equals(mode) && apiBaseUrl.isBlank()) {
+            throw new IllegalStateException(
+                    "Trust registry enforcement is on in 'api' mode but inji.verify.trust-registry.api.base-url is not set");
+        }
+        if (failOpen) {
+            log.warn("Trust registry fail-open is ON: credentials are accepted when the registry cannot be reached");
+        }
+        if (apiAuthHeader != null) {
+            log.warn("Trust registry API credentials are configured, but the check endpoint is public. "
+                    + "Remove them so the verifier holds no registry credentials");
+        }
     }
 
     @Override

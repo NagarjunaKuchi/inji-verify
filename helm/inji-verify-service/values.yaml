@@ -211,6 +211,12 @@ updateStrategy:
 ##   - name: FOO
 ##     value: "bar"
 ##
+## Trust registry (enforcement is on by default; see docs/trust-registry.md). To use the registry's public
+## read API, add:
+##   - name: INJI_VERIFY_TRUST_REGISTRY_MODE
+##     value: "api"
+##   - name: INJI_VERIFY_TRUST_REGISTRY_API_BASE_URL
+##     value: "https://<registry-host>"   # without /v1
 extraEnvVars:
   - name: DATABASE_HOST
     valueFrom:

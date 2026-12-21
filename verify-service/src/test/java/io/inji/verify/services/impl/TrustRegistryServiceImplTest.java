@@ -9,6 +9,7 @@ import org.springframework.core.io.DefaultResourceLoader;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -121,5 +122,66 @@ class TrustRegistryServiceImplTest {
             assertFalse(r.isTrusted());
             assertEquals("TRUST_REGISTRY_UNAVAILABLE", r.getError().getErrorCode());
         } finally { server.stop(0); }
+    }
+
+    // ------------------------------------------------------------ public check path and startup validation
+
+    @Test
+    void apiModeCallsOnlyThePublicCheckEndpointWithoutCredentials() throws Exception {
+        AtomicReference<String> path = new AtomicReference<>();
+        AtomicReference<String> query = new AtomicReference<>();
+        AtomicReference<String> auth = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/", exchange -> {
+            path.set(exchange.getRequestURI().getPath());
+            query.set(exchange.getRequestURI().getRawQuery());
+            auth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] bytes = "{\"authorised\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            assertTrue(apiService(server, false)
+                    .check(vc(ISSUER, "AgriculturalProducerCredential", ISSUER + "#key-1"), CredentialFormat.LDP_VC).isTrusted());
+            assertEquals("/v1/authorizations/check", path.get());
+            assertFalse(path.get().contains("/admin"));
+            assertTrue(query.get().contains("issuerId=") && query.get().contains("credentialType=AgriculturalProducerCredential"));
+            assertNull(auth.get());
+        } finally { server.stop(0); }
+    }
+
+    @Test
+    void apiModeTreatsResponseWithoutAuthorisedFieldAsUnavailable() throws Exception {
+        HttpServer server = startRegistryApi(200, "{\"message\":\"no decision\"}");
+        try {
+            TrustRegistryCheckDto r = apiService(server, false)
+                    .check(vc(ISSUER, "AgriculturalProducerCredential", ISSUER + "#key-1"), CredentialFormat.LDP_VC);
+            assertFalse(r.isTrusted());
+            assertEquals("TRUST_REGISTRY_UNAVAILABLE", r.getError().getErrorCode());
+        } finally { server.stop(0); }
+    }
+
+    @Test
+    void startupFailsWhenEnforcedInApiModeWithoutBaseUrl() {
+        TrustRegistryServiceImpl s = new TrustRegistryServiceImpl(true, "api", "", 300, false, "", 5, "", "", "",
+                new DefaultResourceLoader(), new ObjectMapper());
+        assertThrows(IllegalStateException.class, s::validateConfiguration);
+    }
+
+    @Test
+    void startupFailsOnUnknownMode() {
+        TrustRegistryServiceImpl s = new TrustRegistryServiceImpl(true, "remote", "", 300, false, "http://x", 5, "", "", "",
+                new DefaultResourceLoader(), new ObjectMapper());
+        assertThrows(IllegalStateException.class, s::validateConfiguration);
+    }
+
+    @Test
+    void startupAcceptsValidConfigurationAndDisabledMode() {
+        assertDoesNotThrow(service("classpath:trust-registry/trusted-issuers.json", false)::validateConfiguration);
+        TrustRegistryServiceImpl off = new TrustRegistryServiceImpl(false, "api", "", 300, false, "", 5, "", "", "",
+                new DefaultResourceLoader(), new ObjectMapper());
+        assertDoesNotThrow(off::validateConfiguration);
     }
 }
